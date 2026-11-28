@@ -205,7 +205,7 @@ const MAX_MB = 50, QUOTA_MB = 1024, BUCKET = 'creator-files';
 const VAPID_PUBLIC = 'BKMD5SVfMgpSaATSvt3YUgAGpzm-9PPRlrStAmnu3BpIN3fgWBiX4uLuJY_B2xy26mpKF-dOlB1ZyfxPiQa-fAI';
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-const TABS = ['godkjenn','samarbeid','betaling','filer','liste'];
+const TABS = ['godkjenn','samarbeid','visninger','betaling','filer','liste'];
 {const h=location.hash.slice(1);if(TABS.includes(h)){state.tab=h;history.replaceState(null,'',location.pathname+location.search);}}
 
 /* ---------- hjelpere ---------- */
@@ -296,6 +296,45 @@ function todoRow(x){
     <div class="li-act">${del}</div></div>`;
 }
 
+
+/* ---------- visninger ---------- */
+function vKey(url){const m=String(url||'').match(/\/(?:video|photo|reel|reels|p|shorts)\/([A-Za-z0-9_-]+)/);return m?m[1]:String(url||'').trim().replace(/[?#].*$/,'').replace(/\/$/,'');}
+function vIso(d){return d.toISOString().slice(0,10);}
+function viewsPeriod(){
+  const p=state.vp||'alt',t=new Date(),today=vIso(t);
+  if(p==='7'||p==='30'){const f=new Date(t);f.setDate(f.getDate()-(Number(p)-1));return{fra:vIso(f),til:today};}
+  if(p==='mnd')return{fra:today.slice(0,8)+'01',til:today};
+  if(p==='egen'){let fra=state.vfra||'2020-01-01',til=state.vtil||today;if(til<fra){const x=fra;fra=til;til=x;}return{fra,til};}
+  return{fra:'2000-01-01',til:'2100-01-01'};
+}
+function viewsTab(){
+  const V=state.views&&state.views.videos||{};
+  const per=viewsPeriod();
+  const rows=[];
+  db.creators.forEach(c=>c.videos.forEach(v=>{if(v.status==='avvist')return;const x=V[vKey(v.url)]||V[v.url]||null;const dato=(x&&x.dato)||String(v.at||'').slice(0,10);if(dato<per.fra||dato>per.til)return;rows.push({c,v,x,dato});}));
+  const byC=new Map();rows.forEach(r=>{const k=r.c.id;if(!byC.has(k))byC.set(k,{c:r.c,views:0,likes:0,n:0,mangler:0,list:[]});const g=byC.get(k);g.n++;g.list.push(r);if(r.x&&r.x.views!=null){g.views+=Number(r.x.views)||0;g.likes+=Number(r.x.likes)||0;}else g.mangler++;});
+  const groups=[...byC.values()].sort((a,b)=>b.views-a.views);
+  const total=groups.reduce((a,g)=>a+g.views,0),likes=groups.reduce((a,g)=>a+g.likes,0),mangler=groups.reduce((a,g)=>a+g.mangler,0);
+  const nf=n=>Number(n||0).toLocaleString('nb-NO');
+  const per_btn=[['alt','Alt'],['7','7 dager'],['30','30 dager'],['mnd','Denne måneden'],['egen','Velg datoer']].map(([k,l])=>`<button class="${(state.vp||'alt')===k?'on':''}" data-a="vp" data-v="${k}">${l}</button>`).join('');
+  const dates=(state.vp==='egen')?`<div class="row" style="gap:10px;margin-top:10px;flex-wrap:wrap"><label class="small">Fra <input type="date" id="vfra" value="${esc(per.fra)}"></label><label class="small">Til <input type="date" id="vtil" value="${esc(per.til)}"></label></div>`:'';
+  const max=groups.length?Math.max(1,groups[0].views):1;
+  const oppd=state.views&&state.views.oppdatert?`Visningstall hentet ${esc(state.views.oppdatert)}.`:'Visningstallene er ikke hentet ennå.';
+  return `<div class="card soft"><h2>Visninger fra creators</h2>
+      <div class="tabs" style="margin:6px 0 0">${per_btn}</div>${dates}
+      <p class="hint">Perioden gjelder datoen videoen ble lagt ut. Tallet er alle visningene videoen har fått til nå. ${oppd}</p></div>
+    <div class="grid g4" style="margin-bottom:10px">
+      <div class="stat"><b>${nf(total)}</b><span>Visninger totalt</span></div>
+      <div class="stat"><b>${nf(rows.length)}</b><span>Videoer</span></div>
+      <div class="stat"><b>${nf(groups.length)}</b><span>Creators</span></div>
+      <div class="stat"><b>${nf(likes)}</b><span>Likes</span></div>
+    </div>
+    ${mangler?`<p class="hint">${mangler} video${mangler>1?'er':''} mangler visningstall (f.eks. Instagram, eller lagt inn nylig). De teller som 0.</p>`:''}
+    ${groups.length?groups.map(g=>`<div class="card"><div class="spread"><h2 style="margin:0">${esc(g.c.name)} <span class="muted small">${esc(g.c.handle||'')}</span></h2><b>${nf(g.views)}</b></div>
+      <div class="mini"><i style="width:${(100*g.views/max).toFixed(1)}%"></i></div>
+      <p class="small muted" style="margin:6px 0">${g.n} video${g.n>1?'er':''} · snitt ${nf(Math.round(g.views/Math.max(1,g.n-g.mangler)))} visninger per video</p>
+      <div class="list">${g.list.sort((a,b)=>((b.x&&b.x.views)||0)-((a.x&&a.x.views)||0)).map(r=>{const u=/^https?:\/\//i.test(r.v.url)?r.v.url:'#';return `<div class="item"><div><div class="url"><span class="plat">${esc(r.v.platform||'')}</span><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(String(r.v.url).replace(/^https?:\/\/(www\.)?/,''))}</a></div><div class="meta">Lagt ut ${esc(r.dato)}${r.x&&r.x.likes!=null?' · '+nf(r.x.likes)+' likes':''}</div></div><b>${r.x&&r.x.views!=null?nf(r.x.views):'–'}</b></div>`;}).join('')}</div></div>`).join(''):'<div class="card"><p class="empty">Ingen videoer i denne perioden.</p></div>'}`;
+}
 /* ---------- data ---------- */
 function mapDeal(r){return{id:r.id,creatorId:r.creator_id,type:r.type,product:r.product,videos:r.videos,amount:r.amount,currency:r.currency||'NOK',days:r.days,rights:r.rights,acceptedAt:r.accepted_at,productSent:r.product_sent,tracking:r.tracking||'',receivedAt:r.received_at,startOnAccept:r.start_on_accept,payMethod:r.pay_method,account:r.account,paid:r.paid,paidAt:r.paid_at,done:r.done,closed:r.closed,createdAt:r.created_at};}
 function mapVideo(r){return{id:r.id,dealId:r.deal_id,creatorId:r.creator_id,url:r.url,platform:r.platform,status:r.status,reason:r.reason||'',ad:r.ad,at:r.created_at};}
@@ -307,6 +346,7 @@ async function load(){
   ]);
   const e=c.error||d.error||v.error; if(e)throw e;
   if(state.role==='admin'){const tr=await sb.from('todos').select('*').order('created_at',{ascending:false});state.todos=tr.error?[]:tr.data;}
+  if(state.role==='admin'){try{const vr=await fetch('views.json?t='+Date.now(),{cache:'no-store'});state.views=vr.ok?await vr.json():null;}catch(err){state.views=null;}}
   const fr=await sb.rpc('list_files');
   state.files=fr.error?[]:(fr.data||[]).map(x=>({path:x.path,size:Number(x.size||0),type:x.mimetype||'',at:x.created_at}));
   const deals=d.data.map(mapDeal),videos=v.data.map(mapVideo);
@@ -601,7 +641,7 @@ function adminView(){
   const paidList=[];db.creators.forEach(c=>c.deals.forEach(d=>{if(d.paid)paidList.push({c,d});}));
   const paidSum=sumMoney(paidList);
   const readySum=sumMoney(ready);
-  const tabs=[['godkjenn','Til godkjenning',pending.length],['samarbeid','Samarbeid',0],['betaling','Betalinger',ready.length],['filer','Filer',0],['liste','Liste',state.todos.filter(x=>(x.kind||'todo')==='todo'&&!x.done).length]];
+  const tabs=[['godkjenn','Til godkjenning',pending.length],['samarbeid','Samarbeid',0],['visninger','Visninger',0],['betaling','Betalinger',ready.length],['filer','Filer',0],['liste','Liste',state.todos.filter(x=>(x.kind||'todo')==='todo'&&!x.done).length]];
   let body='';
   if(state.tab==='godkjenn'){
     body=`${toReview.length?`<div class="card soft"><h2>Ferdige gratis-samarbeid – vurder betalt</h2>${toReview.map(x=>`<div class="spread" style="padding:6px 0"><span><b>${esc(x.c.name)}</b> <span class="muted small">${esc(x.c.handle)} · ${x.k.approved}/${x.d.videos} videoer</span></span><button class="btn sm ghost" data-a="open" data-c="${x.c.id}">Åpne</button></div>`).join('')}</div>`:''}
@@ -640,6 +680,8 @@ function adminView(){
       <div class="lis">${shown.length?shown.map(todoRow).join(''):`<p class="li-empty">${kind==='idea'?'Ingen ideer ennå. Skriv den første over.':'Alt er gjort. Bra jobba!'}</p>`}</div>
       ${kind==='todo'&&done.length?`<button class="li-showdone" data-a="showdone">${state.showDone?'Skjul':'Vis'} ferdige (${done.length})</button>${state.showDone?`<div class="lis lis-done">${done.map(todoRow).join('')}</div>`:''}`:''}
     </div>`;
+  } else if(state.tab==='visninger'){
+    body=viewsTab();
   } else if(state.tab==='filer'){
     const used=state.files.reduce((a,f)=>a+f.size,0),pct=Math.min(100,used/(QUOTA_MB*1048576)*100);
     const groups=db.creators.filter(c=>filesOf(c.id).length);
@@ -784,6 +826,7 @@ document.addEventListener('click',async e=>{
     case 'noflash':state.flash=null;render();break;
     case 'refresh':act(async()=>{},null);break;
     case 'tab':state.tab=v;state.flash=null;render();break;
+    case 'vp':state.vp=v;render();break;
     case 'pushon':pushOn();break;
     case 'pushoff':pushOff();break;
     case 'pushtest':act(()=>rpc('push_test',{}),'Test sendt. Den kommer om noen sekunder.');break;
@@ -991,7 +1034,7 @@ async function startUpload(files){
   state.flash=done?t(done===1?'Takk! Videoen er lastet opp.':`Takk! ${done} videoer er lastet opp.`,done===1?'Thanks! Your video is uploaded.':`Thanks! ${done} videos are uploaded.`):null;
   render();
 }
-document.addEventListener('change',e=>{if(e.target&&e.target.id==='upfile'&&e.target.files&&e.target.files.length)startUpload(e.target.files);});
+document.addEventListener('change',e=>{if(e.target&&(e.target.id==='vfra'||e.target.id==='vtil')&&e.target.value){state[e.target.id]=e.target.value;render();return;}if(e.target&&e.target.id==='upfile'&&e.target.files&&e.target.files.length)startUpload(e.target.files);});
 window.addEventListener('beforeunload',e=>{if(state.upload){e.preventDefault();e.returnValue='';}});
 
 /* ---------- oppstart ---------- */
